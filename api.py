@@ -9,6 +9,26 @@ from typing import Dict, List, Union, Optional
 SEARCH_MAX_RETRIES = 10
 SEARCH_RETRY_DELAY_SECONDS = 1.0
 
+# Torrent list constants
+TORRENT_LIST_DEFAULT_LIMIT = 20
+TORRENT_LIST_MAX_LIMIT = 100
+
+# Valid values for the 'filter' parameter of /api/v2/torrents/info (qBittorrent 5.x).
+# An unknown value is NOT rejected by the API: it silently returns every torrent.
+# It has to be validated here, otherwise a typo dumps the whole library.
+TORRENT_FILTERS = (
+    'all', 'downloading', 'seeding', 'completed', 'stopped', 'running',
+    'active', 'inactive', 'stalled', 'stalled_uploading', 'stalled_downloading',
+    'checking', 'moving', 'errored',
+)
+
+# Filters renamed in qBittorrent 5.0. The old names are still accepted by the API
+# but match everything, so they are translated instead of being passed through.
+TORRENT_FILTER_ALIASES = {
+    'paused': 'stopped',
+    'resumed': 'running',
+}
+
 async def login_to_qbittorrent(username, password, host):
     """
     Login to qBittorrent WebUI and get session cookie
@@ -628,10 +648,45 @@ async def add_torrent_tags_api(hash: str, tags: str, host: str = '', username: s
     except Exception as e:
         return f"Error: {str(e)}"
 
-async def get_torrent_list_api(host: str = '', username: str = '', password: str = '') -> str:
+async def get_torrent_list_api(
+    filter: str = 'all',
+    category: str = '',
+    tag: str = '',
+    sort: str = 'added_on',
+    reverse: bool = True,
+    limit: int = TORRENT_LIST_DEFAULT_LIMIT,
+    offset: int = 0,
+    host: str = '',
+    username: str = '',
+    password: str = ''
+) -> str:
     """
-    Get torrent list
+    Get a filtered, sorted and paginated torrent list
+
+    Args:
+        filter: State filter, one of TORRENT_FILTERS, defaults to 'all'
+        category: Category name, empty means every category
+        tag: Tag name, empty means every tag
+        sort: Torrent field to sort on, defaults to 'added_on'
+        reverse: Sort in descending order, defaults to True
+        limit: Maximum number of torrents to return, capped at TORRENT_LIST_MAX_LIMIT
+        offset: Number of torrents to skip, used to paginate
+        host: qBittorrent WebUI host address
+        username: Username
+        password: Password
+
+    Returns:
+        A summary line followed by one block per torrent
     """
+    # Reject unknown filters explicitly: the API would answer 200 with every torrent
+    filter = TORRENT_FILTER_ALIASES.get(filter.strip().lower(), filter.strip().lower()) or 'all'
+    if filter not in TORRENT_FILTERS:
+        return (f"Invalid filter '{filter}'. Valid values: "
+                f"{', '.join(TORRENT_FILTERS)}")
+
+    limit = max(1, min(limit, TORRENT_LIST_MAX_LIMIT))
+    offset = max(0, offset)
+
     cookies = await login_to_qbittorrent(username, password, host)
     if not cookies:
         return "Login failed, unable to get SID"
@@ -639,20 +694,46 @@ async def get_torrent_list_api(host: str = '', username: str = '', password: str
         headers = {
             "Accept": "*/*",
         }
-        
-        
+
+        params = {"filter": filter, "sort": sort, "reverse": str(reverse).lower()}
+        # An empty category/tag is not "any category/tag" for qBittorrent, it means
+        # "uncategorized"/"untagged", so only send them when they are set
+        if category:
+            params["category"] = category
+        if tag:
+            params["tag"] = tag
+
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 f"{host}/api/v2/torrents/info",
+                params=params,
                 cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 torrents = response.json()
+                # Paginate here rather than through the API: qBittorrent has no way to
+                # report how many torrents matched, and the summary line needs that total
+                total = len(torrents)
+                page = torrents[offset:offset + limit]
+
+                scope = [f"filter={filter}"]
+                if category:
+                    scope.append(f"category={category}")
+                if tag:
+                    scope.append(f"tag={tag}")
+                scope.append(f"sort={sort} {'desc' if reverse else 'asc'}")
+                scope = ", ".join(scope)
+
                 # Format torrent list as readable string
-                if not torrents:
-                    return "No torrents found"
-                results = []
-                for t in torrents:
+                if not page:
+                    if total:
+                        return (f"No torrents at offset {offset}, "
+                                f"only {total} matched ({scope})")
+                    return f"No torrents found ({scope})"
+                summary = (f"Showing {offset + 1}-{offset + len(page)} of {total} "
+                           f"torrents ({scope})")
+                results = [summary]
+                for t in page:
                     name = t.get('name', 'Unknown')
                     state = t.get('state', 'unknown')
                     progress = t.get('progress', 0) * 100
@@ -672,7 +753,9 @@ async def get_torrent_list_api(host: str = '', username: str = '', password: str
                     )
                 return "\n\n".join(results)
             else:
-                return f"Failed to get torrent list: status code {response.status_code}"
+                # The API rejects an invalid sort field with a readable message, relay it
+                return (f"Failed to get torrent list: status code "
+                        f"{response.status_code}: {response.text.strip()}")
     except Exception as e:
         return f"Error: {str(e)}"
 
