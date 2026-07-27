@@ -220,11 +220,44 @@ async def add_torrent_tags(hash: str, tags: str) -> str:
     return await add_torrent_tags_api(hash, tags, DEFAULT_HOST, DEFAULT_USERNAME, DEFAULT_PASSWORD)
 
 @app.tool()
-async def get_torrent_list() -> str:
+async def get_torrent_list(
+    filter: str = 'all',
+    category: str = '',
+    tag: str = '',
+    sort: str = 'added_on',
+    reverse: bool = True,
+    limit: int = 20,
+    offset: int = 0
+) -> str:
     """
-    Get torrent list
+    List torrents, newest first, 20 at a time. The library holds thousands of
+    torrents, so narrow with filter/category/tag rather than raising limit.
+    The first line of the output reports how many torrents matched.
+
+    Args:
+        filter: all, downloading, seeding, completed, stopped, running, active,
+                inactive, stalled, stalled_downloading, errored.
+                Stopped torrents are 'stopped', there is no 'paused'
+        category: Category name, empty for any
+        tag: Tag name, empty for any
+        sort: added_on, name, size, progress, eta, dlspeed, upspeed, ratio,
+              state, last_activity, completion_on, num_seeds, priority
+        reverse: Descending order, default True
+        limit: Torrents to return, default 20, max 100
+        offset: Torrents to skip, to page through the results
     """
-    return await get_torrent_list_api(host=DEFAULT_HOST, username=DEFAULT_USERNAME, password=DEFAULT_PASSWORD)
+    return await get_torrent_list_api(
+        filter=filter,
+        category=category,
+        tag=tag,
+        sort=sort,
+        reverse=reverse,
+        limit=limit,
+        offset=offset,
+        host=DEFAULT_HOST,
+        username=DEFAULT_USERNAME,
+        password=DEFAULT_PASSWORD
+    )
 
 @app.tool()
 async def search_torrents(
