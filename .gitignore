@@ -43,6 +43,7 @@ env/
 
 # Logs
 *.log
+qbittorrent_debug.log
 
 # OS files
 .DS_Store
