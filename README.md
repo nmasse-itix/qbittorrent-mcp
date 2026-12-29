@@ -39,6 +39,9 @@ The service is configured through environment variables:
 | `QBITTORRENT_USERNAME` | `admin` | qBittorrent WebUI username |
 | `QBITTORRENT_PASSWORD` | `adminadmin` | qBittorrent WebUI password |
 | `QBITTORRENT_DEBUG` | unset | Set to `1`, `true`, `yes` or `on` to log debug messages, such as the queries received by `add_torrent` |
+| `MCP_TRANSPORT` | `stdio` | MCP transport: `stdio` or `streamable-http` |
+| `MCP_HOST` | `127.0.0.1` | Listening address, with `streamable-http` only |
+| `MCP_PORT` | `8000` | Listening port, with `streamable-http` only |
 
 Logs are written to stderr, since stdout carries the MCP stdio transport.
 Warnings are always logged; debug messages only when `QBITTORRENT_DEBUG` is set.
@@ -50,10 +53,19 @@ Warnings are always logged; debug messages only when `QBITTORRENT_DEBUG` is set.
    pip install httpx mcp
    ```
 
-2. Run the MCP service:
+2. Run the MCP service over stdio:
    ```
    python main.py
    ```
+
+   Or over Streamable HTTP, served at `http://127.0.0.1:8000/mcp`:
+   ```
+   MCP_TRANSPORT=streamable-http python main.py
+   ```
+
+   The HTTP transport is stateless and has no authentication. On a
+   loopback address, the MCP SDK rejects requests whose `Host` header is
+   not a loopback name; on any other address, that check is off.
 
 ## Development
 

@@ -28,8 +28,18 @@ DEFAULT_HOST = os.environ.get('QBITTORRENT_HOST') or 'http://127.0.0.1:8080'
 DEFAULT_USERNAME = os.environ.get('QBITTORRENT_USERNAME') or 'admin'
 DEFAULT_PASSWORD = os.environ.get('QBITTORRENT_PASSWORD') or 'adminadmin'
 
-# Initialize FastMCP server
-app = FastMCP('qbittorrent')
+# MCP transport: stdio (default) or streamable-http
+MCP_TRANSPORT = os.environ.get('MCP_TRANSPORT') or 'stdio'
+MCP_HOST = os.environ.get('MCP_HOST') or '127.0.0.1'
+MCP_PORT = int(os.environ.get('MCP_PORT') or '8000')
+
+if MCP_TRANSPORT not in ('stdio', 'streamable-http'):
+    raise SystemExit(f"Invalid MCP_TRANSPORT {MCP_TRANSPORT!r}: expected 'stdio' or 'streamable-http'")
+
+# Initialize FastMCP server. Host and port must be passed here: the
+# constructor overrides FASTMCP_HOST and FASTMCP_PORT. The tools keep no
+# state between calls, so streamable-http runs without sessions.
+app = FastMCP('qbittorrent', host=MCP_HOST, port=MCP_PORT, stateless_http=True)
 
 @app.tool()
 async def add_torrent(query: str) -> str:
@@ -289,4 +299,4 @@ async def search_torrents(
     )
 
 if __name__ == "__main__":
-    app.run(transport='stdio')
+    app.run(transport=MCP_TRANSPORT)
