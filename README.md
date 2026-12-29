@@ -31,10 +31,17 @@ This service provides the following features:
 
 ## Configuration
 
-The service uses the following configuration parameters:
-- `DEFAULT_HOST`: qBittorrent WebUI host address
-- `DEFAULT_USERNAME`: qBittorrent WebUI username
-- `DEFAULT_PASSWORD`: qBittorrent WebUI password
+The service is configured through environment variables:
+
+| Variable | Default | Description |
+|---|---|---|
+| `QBITTORRENT_HOST` | `http://127.0.0.1:8080` | qBittorrent WebUI URL |
+| `QBITTORRENT_USERNAME` | `admin` | qBittorrent WebUI username |
+| `QBITTORRENT_PASSWORD` | `adminadmin` | qBittorrent WebUI password |
+| `QBITTORRENT_DEBUG` | unset | Set to `1`, `true`, `yes` or `on` to log debug messages, such as the queries received by `add_torrent` |
+
+Logs are written to stderr, since stdout carries the MCP stdio transport.
+Warnings are always logged; debug messages only when `QBITTORRENT_DEBUG` is set.
 
 ## Usage
 

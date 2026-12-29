@@ -3,7 +3,22 @@ import os
 import json
 import base64
 import asyncio
+import logging
+import sys
 from typing import Dict, List, Union, Optional
+
+# Logging goes to stderr: stdout carries the MCP stdio transport.
+# Debug messages are emitted only when QBITTORRENT_DEBUG is set to a true value.
+logger = logging.getLogger("qbittorrent_mcp")
+logger.propagate = False
+_log_handler = logging.StreamHandler(sys.stderr)
+_log_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+logger.addHandler(_log_handler)
+logger.setLevel(
+    logging.DEBUG
+    if os.environ.get("QBITTORRENT_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
+    else logging.WARNING
+)
 
 # Search constants
 SEARCH_MAX_RETRIES = 10
@@ -65,9 +80,7 @@ async def add_torrent_api(query: str, host: str, username: str, password: str) -
     Returns:
         Status and message of the add operation
     """
-    # Debug log, write to file
-    with open("qbittorrent_debug.log", "a") as f:
-        f.write(f"Received query: {query}\n")
+    logger.debug("Received query: %s", query)
     
     cookies = await login_to_qbittorrent(username, password, host)
     if not cookies:
@@ -181,8 +194,8 @@ async def delete_torrent_api(hashes: str, delete_files: bool = False, host: str 
                     return f"Successfully deleted specified torrent: {hashes}"
             else:
                 # Error handling
-                print(f"Failed to delete torrent, HTTP status code: {response.status_code}")
-                print(f"Response body: {response.text}")
+                logger.warning("Failed to delete torrent, HTTP status code: %s, response body: %s",
+                               response.status_code, response.text)
                 try:
                     return f"Failed to delete torrent, HTTP status code: {response.status_code}, response body: {response.json()}"
                 except:
