@@ -5,7 +5,7 @@ import base64
 import asyncio
 from typing import Dict, List, Union, Optional
 
-# 搜索相关常量
+# Search constants
 SEARCH_MAX_RETRIES = 10
 SEARCH_RETRY_DELAY_SECONDS = 1.0
 
@@ -47,7 +47,7 @@ async def login_to_qbittorrent(username, password, host):
             data={"username": username, "password": password}
         )
     
-        # qBittorrent v5.x 返回 204，v4.x 返回 200
+        # qBittorrent v5.x returns 204, v4.x returns 200
         if response.status_code in (200, 204):
             return response.cookies
         return None
@@ -771,25 +771,25 @@ async def search_torrents_api(
     password: str = ''
 ) -> str:
     """
-    搜索种子
+    Search for torrents.
     
     Args:
-        pattern: 搜索关键词
-        category: 搜索类别 (all, movies, anime, books, tv, software等)，默认为all
-        plugins: 搜索插件 (all或特定插件)，默认为all
-        max_size_gb: 最大文件大小限制(GB)，默认为5GB
-        limit: 内部参数，控制API返回的结果数量，默认为100
-        offset: 内部参数，控制结果偏移量，默认为0
-        host: qBittorrent WebUI主机地址
-        username: 用户名
-        password: 密码
+        pattern: Search keywords
+        category: Search category (all, movies, anime, books, tv, software, etc.), defaults to all
+        plugins: Search plugins (all or a specific plugin), defaults to all
+        max_size_gb: Maximum file size (GB), defaults to 5 GB
+        limit: Internal parameter, number of results returned by the API, defaults to 100
+        offset: Internal parameter, offset of the results, defaults to 0
+        host: qBittorrent WebUI host URL
+        username: Username
+        password: Password
     
     Returns:
-        搜索结果的JSON字符串，包含过滤和排序后的top 10结果
+        JSON string of the search results: the top 10 results after filtering and sorting
     """
     cookies = await login_to_qbittorrent(username, password, host)
     if not cookies:
-        return json.dumps({"error": "登录失败，无法获取SID"})
+        return json.dumps({"error": "Login failed, could not obtain SID"})
     
     try:
         headers = {
@@ -797,7 +797,7 @@ async def search_torrents_api(
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"
         }
         
-        # Step 1: 启动搜索
+        # Step 1: start the search
         search_data = {
             "pattern": pattern,
             "category": category,
@@ -805,7 +805,7 @@ async def search_torrents_api(
         }
         
         async with httpx.AsyncClient() as client:
-            # 启动搜索
+            # Start the search
             response = await client.post(
                 f"{host}/api/v2/search/start",
                 data=search_data,
@@ -815,21 +815,21 @@ async def search_torrents_api(
             
             if response.status_code != 200:
                 return json.dumps({
-                    "error": f"启动搜索失败: 状态码 {response.status_code}",
+                    "error": f"Failed to start search: status code {response.status_code}",
                     "response": response.text
                 })
             
-            # 获取搜索ID
+            # Get the search ID
             search_result = response.json()
             search_id = search_result.get('id')
             
             if not search_id:
                 return json.dumps({
-                    "error": "未能获取搜索ID",
+                    "error": "Could not obtain search ID",
                     "response": search_result
                 })
             
-            # Step 2: 轮询获取搜索结果，带超时机制
+            # Step 2: poll for search results, with a timeout
             torrents = []
             status = None
             
@@ -849,7 +849,7 @@ async def search_torrents_api(
                 
                 if response.status_code != 200:
                     return json.dumps({
-                        "error": f"获取搜索结果失败: 状态码 {response.status_code}",
+                        "error": f"Failed to get search results: status code {response.status_code}",
                         "response": response.text
                     })
                 
@@ -857,41 +857,41 @@ async def search_torrents_api(
                 status = results.get('status')
                 torrents = results.get('results', [])
                 
-                # 如果搜索完成，跳出循环
+                # Search finished: exit the loop
                 if status == 'Stopped':
                     break
                 
-                # 如果已有结果且已经尝试多次，返回现有结果
+                # Results available after several attempts: return what we have
                 if torrents and attempt >= 2:
                     break
                 
-                # 如果还在运行，等待后重试
+                # Still running: wait and retry
                 if attempt < SEARCH_MAX_RETRIES - 1:
                     await asyncio.sleep(SEARCH_RETRY_DELAY_SECONDS)
             
-            # 检查是否获取到结果
+            # Check that we got results
             if not torrents and status != 'Stopped':
                 return json.dumps({
-                    "error": "搜索超时，未能获取到结果",
+                    "error": "Search timed out, no results obtained",
                     "search_id": search_id,
                     "status": status
                 })
             
-            # Step 3: 过滤大于max_size_gb的文件
-            max_size_bytes = max_size_gb * 1024 * 1024 * 1024  # 转换为字节
+            # Step 3: filter out files larger than max_size_gb
+            max_size_bytes = max_size_gb * 1024 * 1024 * 1024  # convert to bytes
             filtered_torrents = [
                 torrent for torrent in torrents 
                 if torrent.get('fileSize', 0) <= max_size_bytes
             ]
             
-            # Step 4: 按nbSeeders降序排序
+            # Step 4: sort by nbSeeders, descending
             sorted_torrents = sorted(
                 filtered_torrents,
                 key=lambda x: x.get('nbSeeders', 0),
                 reverse=True
             )
             
-            # Step 5: 返回top 10
+            # Step 5: return the top 10
             top_10 = sorted_torrents[:10]
             
             return json.dumps({
@@ -904,7 +904,7 @@ async def search_torrents_api(
             
     except Exception as e:
         return json.dumps({
-            "error": f"错误: {str(e)}"
+            "error": f"Error: {str(e)}"
         })
     
     

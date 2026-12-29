@@ -23,7 +23,7 @@ from api import (
     search_torrents_api
 )
 
-# Define key parameters - 优先从环境变量读取，否则使用默认值
+# Define key parameters - read from environment variables first, fall back to defaults
 DEFAULT_HOST = os.environ.get('QBITTORRENT_HOST') or 'http://127.0.0.1:8080'
 DEFAULT_USERNAME = os.environ.get('QBITTORRENT_USERNAME') or 'admin'
 DEFAULT_PASSWORD = os.environ.get('QBITTORRENT_PASSWORD') or 'adminadmin'
@@ -267,16 +267,16 @@ async def search_torrents(
     max_size_gb: float = 5.0
 ) -> str:
     """
-    搜索种子
+    Search for torrents.
     
     Args:
-        pattern: 搜索关键词
-        category: 搜索类别 (all, movies, anime, books, tv, software等)，默认为all
-        plugins: 搜索插件 (all或特定插件)，默认为all
-        max_size_gb: 最大文件大小限制(GB)，默认为5GB。结果会过滤掉大于此大小的文件
+        pattern: Search keywords
+        category: Search category (all, movies, anime, books, tv, software, etc.), defaults to all
+        plugins: Search plugins (all or a specific plugin), defaults to all
+        max_size_gb: Maximum file size (GB), defaults to 5 GB. Results larger than this are filtered out
         
     Returns:
-        搜索结果的JSON字符串，包含过滤和排序后的top 10结果，按种子数(nbSeeders)降序排列
+        JSON string of the search results: the top 10 results after filtering, sorted by number of seeders (nbSeeders) in descending order
     """
     return await search_torrents_api(
         pattern=pattern,
