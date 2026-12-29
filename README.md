@@ -72,6 +72,19 @@ Warnings are always logged; debug messages only when `QBITTORRENT_DEBUG` is set.
 The service is divided into two main files:
 - `main.py`: Defines MCP service interface and configuration parameters
 - `api.py`: Implements interaction logic with qBittorrent WebUI
+
+### Tests
+
+The unit tests in `tests/` cover `api.py`. They mock the qBittorrent WebUI
+at the httpx level with [respx](https://lundberg.github.io/respx/), so no
+qBittorrent instance is needed:
+
+```
+uv run pytest
+```
+
+They check the requests sent and the messages returned, not that the
+mocked answers match a real qBittorrent.
 ```json
    "mcp_servers": [
         {
