@@ -4,8 +4,9 @@ import json
 import base64
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 import sys
-from typing import Dict, List, Union, Optional
+from typing import AsyncIterator, Dict, List, Union, Optional
 
 # Logging goes to stderr: stdout carries the MCP stdio transport.
 # Debug messages are emitted only when QBITTORRENT_DEBUG is set to a true value.
@@ -44,28 +45,36 @@ TORRENT_FILTER_ALIASES = {
     'resumed': 'running',
 }
 
-async def login_to_qbittorrent(username, password, host):
+LOGIN_FAILED = "Login failed, unable to get SID"
+
+
+@asynccontextmanager
+async def qbittorrent_client(host: str, username: str, password: str) -> AsyncIterator[Optional[httpx.AsyncClient]]:
     """
-    Login to qBittorrent WebUI and get session cookie
-    
+    Log in to the qBittorrent WebUI and yield the logged-in HTTP client
+
+    The SID cookie stays in the client's cookie jar, so every request sent
+    with this client is authenticated.
+
     Args:
+        host: qBittorrent WebUI host address
         username: Username
         password: Password
-        host: qBittorrent WebUI host address
-        
-    Returns:
-        Returns object containing session cookie on success, None on failure
+
+    Yields:
+        The logged-in client, or None if the login failed
     """
     async with httpx.AsyncClient() as client:
         response = await client.post(
             f"{host}/api/v2/auth/login",
             data={"username": username, "password": password}
         )
-    
-        # qBittorrent v5.x returns 204, v4.x returns 200
-        if response.status_code in (200, 204):
-            return response.cookies
-        return None
+        # qBittorrent v5.x returns 204, v4.x returns 200. v4.x also answers a
+        # wrong password with 200 "Fails." and no cookie.
+        if response.status_code in (200, 204) and response.cookies:
+            yield client
+        else:
+            yield None
 
 async def add_torrent_api(query: str, host: str, username: str, password: str) -> str:
     """
@@ -81,11 +90,7 @@ async def add_torrent_api(query: str, host: str, username: str, password: str) -
         Status and message of the add operation
     """
     logger.debug("Received query: %s", query)
-    
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
-    
+
     try:
         try:
             data = json.loads(query)
@@ -105,7 +110,9 @@ async def add_torrent_api(query: str, host: str, username: str, password: str) -
             return "Error: No torrent file path provided"
         
         results = []
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             for file_path in file_paths:
                 if not os.path.exists(file_path):
                     results.append(f"File does not exist: {file_path}")
@@ -130,7 +137,6 @@ async def add_torrent_api(query: str, host: str, username: str, password: str) -
                 response = await client.post(
                     f"{host}/api/v2/torrents/add",
                     files=files,
-                    cookies=cookies,
                     headers=headers
                 )
                 
@@ -161,10 +167,6 @@ async def delete_torrent_api(hashes: str, delete_files: bool = False, host: str 
     Returns:
         Result message of delete operation
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
-    
     try:
         # Prepare form data
         data = {
@@ -178,12 +180,13 @@ async def delete_torrent_api(hashes: str, delete_files: bool = False, host: str 
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             # Use data parameter instead of json parameter
             response = await client.post(
                 f"{host}/api/v2/torrents/delete",
                 data=data,  # Use data instead of json
-                cookies=cookies,
                 headers=headers
             )
             
@@ -216,10 +219,6 @@ async def pause_torrent_api(hashes: str, host: str = '', username: str = '', pas
     Returns:
         Result message of pause operation
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
-    
     try:
         params = {"hashes": hashes}
         
@@ -229,11 +228,12 @@ async def pause_torrent_api(hashes: str, host: str = '', username: str = '', pas
         }
         
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/torrents/stop",
                 data=params,
-                cookies=cookies,
                 headers=headers
             )
             
@@ -260,10 +260,6 @@ async def resume_torrent_api(hashes: str, host: str = '', username: str = '', pa
     Returns:
         Result message of resume operation
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
-    
     try:
         params = {"hashes": hashes}
         
@@ -272,11 +268,12 @@ async def resume_torrent_api(hashes: str, host: str = '', username: str = '', pa
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/torrents/start",
                 data=params,
-                cookies=cookies,
                 headers=headers
             )
             
@@ -303,9 +300,6 @@ async def get_torrent_trackers_urls(hash: str, host: str = '', username: str = '
     Returns:
         Formatted string containing torrent trackers
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"hash": hash}
         
@@ -314,12 +308,13 @@ async def get_torrent_trackers_urls(hash: str, host: str = '', username: str = '
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
         }
 
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             try:
                 response = await client.get(
                     f"{host}/api/v2/torrents/trackers",
                     params=params,
-                    cookies=cookies,
                     headers=headers
                 )
             except Exception as e:
@@ -364,9 +359,6 @@ async def set_global_download_limit_api(limit: int, host: str = '', username: st
     Returns:
         Result message of setting speed limit
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"limit": limit}
         
@@ -375,11 +367,12 @@ async def set_global_download_limit_api(limit: int, host: str = '', username: st
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/transfer/setDownloadLimit",
                 data=params,
-                cookies=cookies,
                 headers=headers
             )
             
@@ -403,9 +396,6 @@ async def set_global_upload_limit_api(limit: int, host: str = '', username: str 
     Returns:
         Result message of setting speed limit
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"limit": limit}
         
@@ -414,11 +404,12 @@ async def set_global_upload_limit_api(limit: int, host: str = '', username: str 
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
         }
 
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/transfer/setUploadLimit",
                 data=params,
-                cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 return f"Successfully set speed limit: {limit}"
@@ -434,18 +425,16 @@ async def get_application_version_api(host: str = '', username: str = '', passwo
     Returns:
         qBittorrent version
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         headers = {
             "Accept": "*/*",
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.get(
                 f"{host}/api/v2/app/version",
-                cookies=cookies,
                 headers=headers
             )
             if response.status_code == 200:
@@ -479,9 +468,6 @@ async def set_file_priority_api(hash: str, id: str, priority: int, host: str = '
         409	At least one file id was not found
         200	All other scenarios
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"hash": hash, "id": id, "priority": priority}
         
@@ -489,11 +475,12 @@ async def set_file_priority_api(hash: str, id: str, priority: int, host: str = '
             "Accept": "*/*",
             "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"}
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/torrents/filePrio",
                 data=params,
-                cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 return f"Successfully set file priority: {hash}:{id}:{priority}"
@@ -516,9 +503,6 @@ async def set_torrent_download_limit_api(hash: str, limit: int, host: str = '', 
     Returns:
         Result message of setting torrent download speed limit
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"hashes": hash, "limit": limit}
         
@@ -527,11 +511,12 @@ async def set_torrent_download_limit_api(hash: str, limit: int, host: str = '', 
             "Content-Type": "application/x-www-form-urlencoded",
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/torrents/setDownloadLimit",
                 data=params,
-                cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 return f"Successfully set torrent download speed limit: {hash}:{limit}"
@@ -555,9 +540,6 @@ async def set_torrent_upload_limit_api(hash: str, limit: int, host: str = '', us
     Returns:
         Result message of setting torrent upload speed limit
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"hashes": hash, "limit": limit}
         
@@ -566,11 +548,12 @@ async def set_torrent_upload_limit_api(hash: str, limit: int, host: str = '', us
             "Content-Type": "application/x-www-form-urlencoded",
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/torrents/setUploadLimit",
                 data=params,
-                cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 return f"Successfully set torrent upload speed limit: {hash}:{limit}"
@@ -596,9 +579,6 @@ async def add_trackers_to_torrent_api(hash: str, trackers: str, host: str = '', 
     Returns:
         Result message of adding trackers
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"hash": hash, "urls": trackers}
         
@@ -607,11 +587,12 @@ async def add_trackers_to_torrent_api(hash: str, trackers: str, host: str = '', 
             "Content-Type": "application/x-www-form-urlencoded"
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/torrents/addTrackers",
                 data=params,
-                cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 return f"Successfully added trackers: {hash}:{trackers}"
@@ -637,9 +618,6 @@ async def add_torrent_tags_api(hash: str, tags: str, host: str = '', username: s
     Returns:
         Result message of adding torrent tags
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         params = {"hashes": hash, "tags": tags}
         
@@ -648,11 +626,12 @@ async def add_torrent_tags_api(hash: str, tags: str, host: str = '', username: s
             "Content-Type": "application/x-www-form-urlencoded"
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.post(
                 f"{host}/api/v2/torrents/addTags",
                 data=params,
-                cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 return f"Successfully added torrent tags: {hash}:{tags}"
@@ -700,9 +679,6 @@ async def get_torrent_list_api(
     limit = max(1, min(limit, TORRENT_LIST_MAX_LIMIT))
     offset = max(0, offset)
 
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return "Login failed, unable to get SID"
     try:
         headers = {
             "Accept": "*/*",
@@ -716,11 +692,12 @@ async def get_torrent_list_api(
         if tag:
             params["tag"] = tag
 
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return LOGIN_FAILED
             response = await client.get(
                 f"{host}/api/v2/torrents/info",
                 params=params,
-                cookies=cookies,
                 headers=headers)
             if response.status_code == 200:
                 torrents = response.json()
@@ -800,10 +777,6 @@ async def search_torrents_api(
     Returns:
         JSON string of the search results: the top 10 results after filtering and sorting
     """
-    cookies = await login_to_qbittorrent(username, password, host)
-    if not cookies:
-        return json.dumps({"error": "Login failed, could not obtain SID"})
-    
     try:
         headers = {
             "Accept": "application/json",
@@ -817,12 +790,13 @@ async def search_torrents_api(
             "plugins": plugins
         }
         
-        async with httpx.AsyncClient() as client:
+        async with qbittorrent_client(host, username, password) as client:
+            if client is None:
+                return json.dumps({"error": "Login failed, could not obtain SID"})
             # Start the search
             response = await client.post(
                 f"{host}/api/v2/search/start",
                 data=search_data,
-                cookies=cookies,
                 headers=headers
             )
             
@@ -856,7 +830,6 @@ async def search_torrents_api(
                 response = await client.post(
                     f"{host}/api/v2/search/results",
                     data=results_data,
-                    cookies=cookies,
                     headers=headers
                 )
                 

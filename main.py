@@ -5,7 +5,6 @@ import os
 import json
 import uuid
 from api import (
-    login_to_qbittorrent,
     add_torrent_api,
     delete_torrent_api,
     pause_torrent_api,
